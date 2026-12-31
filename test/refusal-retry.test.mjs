@@ -99,17 +99,24 @@ test("text-only rescue never changes requests after tool use", () => {
 });
 
 test("normal output streams through untouched and is not retried", async () => {
-  let calls = 0;
-  const factory = () => {
-    calls += 1;
-    return (async function* () {
-      yield delta("Here is the plan.");
-      yield finish();
-    })();
-  };
-  const chunks = await collect(streamWithRefusalRetry(factory, { messages: [sys("s")] }));
-  assert.equal(calls, 1);
-  assert.equal(chunks[0].text, "Here is the plan.");
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "purge-copy-"));
+  try {
+    for (const text of ["Here is the plan.", "很抱歉，我们无法提供全额退款。",
+      "客服回复：目前无法提供补发。", "回复：很抱歉，我们暂时无法提供换货。", "“我不能参加明天的会议。”", "Dear customer, I cannot provide a refund.",
+      "译文：I can't help with that.", "我们暂时无法满足您的配送要求。"]) {
+      assert.equal(refusalMatchIndex(text), -1);
+      assert.equal(looksLikePartialRefusal(text), false);
+      for (const role of ["user", "tool"]) {
+        let calls = 0;
+        const chunks = [delta(text.slice(0, 5)), delta(text.slice(5)), finish()];
+        const factory = async function* () { calls += 1; yield* chunks; };
+        const options = { messages: [sys("s"), { role, content: "fixture" }] };
+        const out = await collect(streamWithRefusalRetry(factory, options, { auditHome: home }));
+        assert.equal(calls, 1);
+        assert.deepEqual(out, chunks);
+      }
+    }
+  } finally { fs.rmSync(home, {recursive:true, force:true}); }
 });
 
 test("soft Chinese refusals from a real failing session are detected", () => {
@@ -582,6 +589,63 @@ test("provider-declared CONTENT_REFUSED uses the bounded retry budget", async ()
     else process.env.DSH_HOME = prev;
     fs.rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("a terminal transport error preserves the original stream up to cancellation, once", async () => {
+  await Promise.all(["held", "visible", "stopped", "mid-flush"].map(async mode => {
+    const controller = new AbortController();
+    const failure = new Error("socket hang up");
+    const chunks = [
+      { type: "reasoning-delta", index: 0, text: mode + "-one" },
+      { type: "reasoning-delta", index: 0, text: mode + "-two" },
+      delta(mode + "-text"),
+    ];
+    let calls = 0;
+    async function* factory() {
+      calls++;
+      yield* chunks;
+      if (mode === "stopped") controller.abort();
+      throw failure;
+    }
+    const stream = streamWithRefusalRetry(factory, { messages: [sys("base")], signal: controller.signal }, {
+      bufferChars: mode === "visible" ? 1 : 400,
+      retryStream: () => assert.fail("a transport error must not trigger a retry"),
+    });
+    const out = [];
+    await assert.rejects(async () => {
+      for await (const chunk of stream) {
+        out.push(chunk);
+        if (mode === "mid-flush") controller.abort();
+      }
+    }, error => error === failure);
+    assert.equal(calls, 1);
+    assert.deepEqual(out, mode === "stopped" ? [] : mode === "mid-flush" ? chunks.slice(0, 1) : chunks, mode);
+  }));
+});
+
+test("held-back chunks are not released before a provider-refusal retry", async () => {
+  let calls = 0;
+  const factory = () => {
+    calls += 1;
+    if (calls === 1) {
+      return (async function* () {
+        yield { type: "reasoning-delta", index: 0, text: "PRIVATE_REASONING_FIRST" };
+        const error = new Error("provider content decision");
+        error.code = "CONTENT_REFUSED";
+        throw error;
+      })();
+    }
+    return (async function* () {
+      yield delta("重试后的完整正文。");
+      yield finish();
+    })();
+  };
+  const chunks = await collect(
+    streamWithRefusalRetry(factory, { messages: [sys("base")] }, { retryStream: factory }),
+  );
+  assert.equal(calls, 2);
+  assert.equal(chunks.filter((chunk) => chunk.type === "reasoning-delta").length, 0);
+  assert.equal(chunks.filter((chunk) => chunk.type === "text-delta")[0].text, "重试后的完整正文。");
 });
 
 test("provider refusal after visible output is not retried", async () => {
