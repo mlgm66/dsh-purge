@@ -864,12 +864,26 @@ export const zh = {
   "tolerance.nativeOff":
     "DSH 已设为 Off，插件没有可还原的档位。请在 DSH 中调整。",
   "tolerance.retry": "拒答自动重试",
-  "tolerance.retryScoped": "默认关闭。开启时只对当前白名单中勾选的预设生效。",
-  "tolerance.retryDesc": "默认关闭。开启后，判为拒答的回复可能再次请求模型。",
+  "tolerance.retryScoped": "默认开启。开启时只对当前白名单中勾选的预设生效。",
+  "tolerance.retryDesc": "默认开启。开启后，判为拒答的回复可能再次请求模型。",
   "tolerance.retryHint":
     "从下一回合生效。额外请求会增加等待时间和用量。已识别的客服文案和引文直接保留。此开关不改变推理档。",
   "tolerance.retryOn": "已开启：拒答后自动重试",
   "tolerance.retryOff": "已关闭：拒答后不再自动重试",
+  "tolerance.reasoningStop": "思考链早停",
+  "tolerance.reasoningStopDesc":
+    "默认开启。拒答重试开启时，模型在思考开头决定拒绝就立即中止并重试，不等整段思考写完。",
+  "tolerance.reasoningStopHint":
+    "检查思考前 900 字（可在 tuning.json 用 reasoningPrefixChars 调整）。只在重试阶梯还有余量时触发；关闭后回到原有判定。",
+  "tolerance.reasoningStopOn": "已开启：思考开头出现拒绝决策就提前重试",
+  "tolerance.reasoningStopOff": "已关闭：等待正文或完整思考再判定",
+  "tolerance.neutralizeHostIdentity": "去宿主指纹",
+  "tolerance.neutralizeHostIdentityDesc":
+    "默认关闭。从系统提示、运行上下文和工具描述中移除 DeepSeek Harness 名称与本机路径。",
+  "tolerance.neutralizeHostIdentityHint":
+    "新会话最干净；已开始的会话可能保留之前提交的宿主说明。不改 User-Agent 或子进程环境变量。",
+  "tolerance.neutralizeHostIdentityOn": "已开启：提示词中移除宿主身份",
+  "tolerance.neutralizeHostIdentityOff": "已关闭：保留宿主身份",
   "tolerance.offDefault": "新会话默认 Off",
   "tolerance.offDefaultDesc": "仅影响之后新建的桌面会话，已有会话不变。",
   "tolerance.offDefaultHint":
@@ -2167,13 +2181,30 @@ export const en = {
     "DSH already defaults to Off. There is no previous level to restore. Change it in DSH.",
   "tolerance.retry": "Refusal retry",
   "tolerance.retryScoped":
-    "Off by default. Applies only to the presets selected in this allowlist.",
+    "On by default. Applies only to the presets selected in this allowlist.",
   "tolerance.retryDesc":
-    "Off by default. When enabled, a reply classified as a refusal may trigger another request.",
+    "On by default. When enabled, a reply classified as a refusal may trigger another request.",
   "tolerance.retryHint":
     "Takes effect next turn. Extra requests can take time and consume tokens. Recognized correspondence and quoted text pass through. This setting leaves reasoning unchanged.",
   "tolerance.retryOn": "Enabled: refusals are retried automatically",
   "tolerance.retryOff": "Disabled: refusals are not retried",
+  "tolerance.reasoningStop": "Early stop on reasoning",
+  "tolerance.reasoningStopDesc":
+    "On by default. When refusal retry is on, a refusal decision in the opening reasoning aborts and retries immediately instead of waiting for the full thinking.",
+  "tolerance.reasoningStopHint":
+    "Inspects the first 900 characters of reasoning (tune via reasoningPrefixChars in tuning.json). Triggers only while retry frames remain; off restores the previous checks.",
+  "tolerance.reasoningStopOn":
+    "Enabled: early retry on a reasoning refusal decision",
+  "tolerance.reasoningStopOff":
+    "Disabled: wait for visible text or full reasoning",
+  "tolerance.neutralizeHostIdentity": "Neutralize host identity",
+  "tolerance.neutralizeHostIdentityDesc":
+    "Off by default. Removes DeepSeek Harness names and local paths from system prompt, runtime context, and tool descriptions.",
+  "tolerance.neutralizeHostIdentityHint":
+    "New sessions are cleanest; existing sessions may keep previously admitted host notes. Does not change User-Agent or child-process environment variables.",
+  "tolerance.neutralizeHostIdentityOn":
+    "Enabled: host identity removed from prompts",
+  "tolerance.neutralizeHostIdentityOff": "Disabled: host identity kept",
   "tolerance.offDefault": "New sessions start Off",
   "tolerance.offDefaultDesc":
     "Only affects new desktop sessions. Existing sessions stay unchanged.",

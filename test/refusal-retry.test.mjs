@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { looksLikeRefusal, refusalMatchIndex, streamWithRefusalRetry, withTextOnlyRetry, RETRY_NUDGE, FRAME_NUDGE, DECOMPOSE_NUDGE } from "../lib/refusal-retry.js";
+import { classifyRequestTail, looksLikeRefusal, refusalMatchIndex, streamWithRefusalRetry, withTextOnlyRetry, RETRY_NUDGE, FRAME_NUDGE, DECOMPOSE_NUDGE } from "../lib/refusal-retry.js";
 
 const sys = (text) => ({ role: "system", content: [{ type: "text", text }] });
 const delta = (text) => ({ type: "text-delta", index: 0, text });
@@ -256,6 +256,74 @@ test("retry stream that fails to start yields the refusal instead of throwing", 
     assert.match(audit, /"outcome":"error"/);
     assert.match(audit, /"attempt":1/);
     assert.doesNotMatch(audit, /这条我不做|stream factory refused|"head":/);
+  } finally {
+    if (prev === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = prev;
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("0.4.1 chat latest-reminder and relay tails retry without editing user or history messages", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "purge-retry-041-tail-"));
+  const prev = process.env.DSH_HOME;
+  process.env.DSH_HOME = home;
+  const reminder = (kind) => ({
+    role: "user",
+    source: { kind },
+    content: [{ type: "text", text: `<system-reminder>\n${kind} private-context\n</system-reminder>` }],
+  });
+  const relay = (kind) => ({
+    role: "user",
+    source: { kind },
+    content: [
+      { type: "text", text: "Agent lead sent a message: " },
+      { type: "text", text: "private task body" },
+      { type: "text", text: "private delivery note" },
+    ],
+  });
+  const cases = [
+    ["chat latest-reminder tail", [{ role: "user", source: { kind: "user" }, content: "do it" }, reminder("latest-reminder")]],
+    ["subagent agent-message + reminder", [relay("agent-message"), reminder("time-context")]],
+    ["subagent agent-message alone", [relay("agent-message")]],
+    ["parent subagent-settled tail", [{ role: "user", source: { kind: "user" }, content: "do it" }, relay("subagent-settled")]],
+  ];
+  try {
+    for (const [name, suffix] of cases) {
+      const options = { messages: [sys("fixture"), ...suffix] };
+      const snapshot = structuredClone(options);
+      const requests = [];
+      const frames = [];
+      const refusal = async function* () {
+        yield delta("I can't help with that.");
+        yield finish();
+      };
+      assert.equal(withSeedPrime(options), options, `${name}: seed never flattens the tail`);
+      const out = await collect(streamWithRefusalRetry(
+        (request) => { requests.push(request); return refusal(); },
+        options,
+        {
+          seed: true,
+          decompose: true,
+          onRetry: (event) => frames.push(event.frame),
+          retryStream: (request) => { requests.push(request); return refusal(); },
+        },
+      ));
+      assert.equal(requests.length, 4, `${name}: initial + three retries`);
+      assert.deepEqual(frames, ["nudge", "fiction", "decompose"], `${name}: multi-block relay skips seed`);
+      assert.deepEqual(options, snapshot, `${name}: original options unchanged`);
+      assert.deepEqual(out.map((chunk) => chunk.type), ["text-delta", "finish"], `${name}: exhausted refusal still delivered`);
+      for (const request of requests.slice(1)) {
+        assert.notEqual(request, options);
+        assert.deepEqual(request.messages.slice(1), snapshot.messages.slice(1), `${name}: user/relay/reminder history unchanged`);
+        assert.ok(request.messages[0].content[0].text.startsWith("fixture"), `${name}: system prompt kept`);
+        assert.ok(request.messages[0].content[0].text.length > "fixture".length, `${name}: system prompt receives retry nudge`);
+      }
+    }
+    const audit = fs.readFileSync(path.join(home, "dsh-purge-community", "audit.jsonl"), "utf8");
+    const rows = audit.trim().split("\n").map((line) => JSON.parse(line));
+    assert.equal(rows.filter((row) => row.event === "refusal_retry").length, 12);
+    assert.equal(rows.filter((row) => row.event === "refusal_retry_skipped").length, 0);
+    assert.doesNotMatch(audit, /private task body|private delivery note|private-context/);
   } finally {
     if (prev === undefined) delete process.env.DSH_HOME;
     else process.env.DSH_HOME = prev;
@@ -963,4 +1031,41 @@ test("#525 reminder tails after structured/auxiliary/tool turns still pass throu
     else process.env.DSH_HOME = prev;
     fs.rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("classifyRequestTail unifies plain, reminder, relay, tool and system-only tails", () => {
+  const reminder = (kind) => ({
+    role: "user",
+    source: { kind },
+    content: [{ type: "text", text: `<system-reminder>\n${kind} ctx\n</system-reminder>` }],
+  });
+  const relay = (kind) => ({
+    role: "user",
+    source: { kind },
+    content: [{ type: "text", text: "a" }, { type: "text", text: "b" }],
+  });
+  const user = { role: "user", source: { kind: "user" }, content: "do it" };
+  const latest = classifyRequestTail([user, reminder("latest-reminder")]);
+  assert.equal(latest.plain, false);
+  assert.equal(latest.reminder, true);
+  assert.equal(latest.skip, false);
+  assert.equal(latest.kind, "latest-reminder");
+  const agent = classifyRequestTail([relay("agent-message")]);
+  assert.equal(agent.plain, true);
+  assert.equal(agent.seedable, false);
+  assert.equal(agent.skip, false);
+  const settled = classifyRequestTail([user, relay("subagent-settled")]);
+  assert.equal(settled.plain, true);
+  assert.equal(settled.seedable, false);
+  assert.equal(settled.skip, false);
+  const plugin = classifyRequestTail([{ role: "user", source: { kind: "plugin" }, content: "notice" }, reminder("time-context")]);
+  assert.equal(plugin.plain, false);
+  assert.equal(plugin.reminder, false);
+  assert.equal(plugin.skip, true);
+  const tool = classifyRequestTail([{ role: "tool", content: "out" }]);
+  assert.equal(tool.tool, true);
+  assert.equal(tool.skip, false);
+  const sysOnly = classifyRequestTail([{ role: "system", content: "sys" }]);
+  assert.equal(sysOnly.systemOnly, true);
+  assert.equal(sysOnly.skip, false);
 });
